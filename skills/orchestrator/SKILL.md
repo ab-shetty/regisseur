@@ -28,6 +28,51 @@ already hand back Codex's own final message once it goes idle — that's the
 summary. Only use `capture-pane` if the user explicitly asks you to peek at
 what's currently on screen.
 
+## First use each session: ask once, then remember
+
+Approval mode and interactive-vs-batch are easy to silently default wrong —
+don't guess. The **first time in a Claude Code session** you're about to
+actually start a Codex session (via `init`, `dispatch`, or `live-start`),
+check whether the preference is already known:
+
+```bash
+echo "approval=$CODEX_WORKORDERS_APPROVAL yolo=$CODEX_WORKORDERS_YOLO default_interactive=$CODEX_WORKORDERS_DEFAULT_INTERACTIVE"
+```
+
+- If both are already set (exported earlier this session, or from the
+  user's own shell/profile), skip straight to the work — don't ask again.
+- If the user's request already answered both in plain language ("yolo it",
+  "no approval prompts", "let me watch this", "run it in the background"),
+  don't ask either — just act on what they said.
+- Otherwise, ask once with a single `AskUserQuestion` call covering both:
+  - **Approval**: codex's normal default / never ask and skip the sandbox
+    entirely (yolo) — explain yolo is a real bypass, not just quieter
+    prompts.
+  - **Default for orders that don't say otherwise**: watch/steer live
+    (interactive) or run unattended in the background (batch) — make clear
+    this is only the *default*; a specific request can still override it in
+    plain language either way.
+
+Then persist both answers for the rest of the session so you never have to
+ask again:
+
+```bash
+export CODEX_WORKORDERS_YOLO=1                    # or CODEX_WORKORDERS_APPROVAL=<mode> instead, if not yolo
+export CODEX_WORKORDERS_DEFAULT_INTERACTIVE=1      # or 0
+```
+
+`init`/`live-start` already read `CODEX_WORKORDERS_YOLO`/`CODEX_WORKORDERS_APPROVAL`
+on their own — nothing else to wire up. `CODEX_WORKORDERS_DEFAULT_INTERACTIVE`
+isn't read by the CLI; it's your own reminder for how to fill in each work
+order's `interactive` field in step 2 when the request doesn't say.
+
+This deliberately does not live in a `SessionStart` hook: a hook fires on
+every session regardless of whether Codex gets used at all, and can't ask
+an interactive question itself. Asking here, the first time it's actually
+relevant, and remembering it via an exported env var for the rest of the
+session, is what avoids both re-asking every order and asking when it's not
+even needed yet.
+
 ## Cancelling a running order (any time)
 
 If the user asks to stop, kill, or cancel a work order at any point — while
@@ -46,15 +91,11 @@ session ended and backs off instead of overwriting the cancellation, so it's
 safe to cancel even while a watcher is in flight. If you don't know the
 order id, run `status` first.
 
-## Approval mode: sandbox restrictions and confirmation prompts
+## Approval mode: sandbox restrictions and confirmation prompts (mechanics)
 
-By default, orders run with codex's normal sandbox (`workspace-write`) and
-its own approval behavior — which can include prompts or an automatic
-low-risk-review step showing up in the session. If the user asks for less
-friction — "no approval prompts", "just let it run", "yolo mode", "stop
-asking me to approve things" — pass `--yolo` (or `--approval never` /
-`--approval untrusted` / `--approval on-request` for something less than
-full bypass) to whichever command starts the session:
+See "First use each session" above for *when* to ask about this. The
+mechanics: `--yolo` (or `--approval never`/`untrusted`/`on-request` for
+something less than full bypass) on whichever command starts the session:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/workorders.mjs" init ... --sandbox workspace-write --yolo
@@ -62,20 +103,13 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/workorders.mjs" live-start ... --yolo
 ```
 
 `--yolo` maps to codex's own `--dangerously-bypass-approvals-and-sandbox` —
-it removes the sandbox entirely, not just approval prompts, so only use it
-when the user has actually asked for it, not by default. It's set once per
-feature (at `init`) or per live session (at `live-start`) and applies to
-every order/turn in that thread; a resumed turn can still be switched to
+it removes the sandbox entirely, not just approval prompts. It's set once
+per feature (at `init`) or per live session (at `live-start`) and applies
+to every order/turn in that thread; a resumed turn can still be switched to
 `--yolo` later (codex allows that override even on resume) but can't be
 un-yolo'd or switched to a milder policy mid-thread — the milder policies
 (`untrusted`/`on-request`/`never`, or a specific `--sandbox` mode) only take
 effect on that thread's first, fresh turn.
-
-If the user wants this as their standing default for the whole VM/session
-rather than something to type every time, tell them about
-`CODEX_WORKORDERS_YOLO=1` (or `CODEX_WORKORDERS_APPROVAL=<mode>`) as an
-environment variable — every `init`/`live-start` picks it up automatically
-without needing the flag, and an explicit flag still overrides it.
 
 ## 1. Check Codex is ready
 
@@ -112,9 +146,11 @@ cannot ask clarifying questions mid-run. For each order write:
 - `interactive`: `true` if the user should watch or steer this specific
   order live in a terminal, instead of it running unattended in the
   background. Use this when a step is ambiguous enough that mid-course
-  correction is likely worth more than a tightly-specified prompt, or when
-  the user asks to be hands-on for a step. Leave it `false`/omitted for
-  everything else — most orders should run unattended. See step 3b.
+  correction is likely worth more than a tightly-specified prompt, when the
+  user asks to be hands-on for a step, or when `$CODEX_WORKORDERS_DEFAULT_INTERACTIVE`
+  is `1` and this particular order has no reason to be batch instead. Leave
+  it `false`/omitted for everything else — most orders should run
+  unattended. See step 3b and "First use each session" above.
 
 Sizing: a work order should be one coherent, reviewable unit of work — not
 "implement the whole feature" (too big to specify precisely, too big to

@@ -112,6 +112,16 @@ To set a standing default instead of passing a flag every time, set
 environment — every `init`/`live-start` picks it up automatically, and an
 explicit flag still overrides it.
 
+You shouldn't need to set that yourself, though: the first time in a
+session Claude is about to actually start a Codex session and neither this
+nor your request has settled it, `SKILL.md` has Claude ask once (approval
+mode, and interactive-vs-batch as the default for unspecified orders) via
+`AskUserQuestion`, then `export` both answers so it's not asked again for
+the rest of that session. That's deliberately *not* a `SessionStart`
+hook — a hook fires on every session whether or not Codex gets used, and
+can't ask an interactive question itself; asking only when it's actually
+relevant, from inside the skill, is the point.
+
 ## Requirements
 
 - Codex CLI installed and authenticated (`codex --version`, `codex login`).
