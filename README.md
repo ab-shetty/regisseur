@@ -1,5 +1,9 @@
 # codex-workorders
 
+_Repo: [ab-shetty/regisseur](https://github.com/ab-shetty/regisseur) — the
+plugin itself is named `codex-workorders` (that's the `/codex-workorders:*`
+command prefix); the repo just has a different name._
+
 A Claude Code plugin that turns Codex CLI into a background worker for
 feature implementation. Claude decomposes a feature into a queue of
 self-contained **work orders**, dispatches them to Codex one at a time
@@ -79,6 +83,35 @@ Standalone `/codex-workorders:live` sessions aren't tracked in a queue, so
 just `tmux kill-session -t <session-name>` directly — `live-watch` handles
 that the same way.
 
+## Approval mode: sandbox restrictions and confirmation prompts
+
+By default, sessions run under codex's normal `workspace-write` sandbox and
+its own approval behavior, which can include an automatic risk-review step
+showing up in the transcript (`Automatic approval review approved...`).
+`init` (batch, queue-wide) and `live-start` (standalone) both accept:
+
+- `--sandbox <read-only|workspace-write|danger-full-access>`
+- `--approval <untrusted|on-request|never>` — codex's real approval-policy
+  values (only meaningful for interactive sessions; `codex exec` has no
+  approval prompts to configure, since there's no one to ask)
+- `--yolo` — shorthand for codex's own
+  `--dangerously-bypass-approvals-and-sandbox`: skips the sandbox and every
+  confirmation prompt entirely. This is a real bypass, not just a quieter
+  approval policy — use it when you trust the workspace (e.g. an already-
+  sandboxed VM) and want zero friction.
+
+These are set once per feature/session and hold for the whole thread: a
+resumed turn can still be switched *to* `--yolo` (codex allows that
+override even on resume), but the milder `--sandbox`/`--approval` choices
+only take effect on that thread's first, fresh turn — there's no way to
+change sandbox policy on an already-running thread short of `rollover`ing
+to a new one.
+
+To set a standing default instead of passing a flag every time, set
+`CODEX_WORKORDERS_YOLO=1` or `CODEX_WORKORDERS_APPROVAL=<mode>` in the
+environment — every `init`/`live-start` picks it up automatically, and an
+explicit flag still overrides it.
+
 ## Requirements
 
 - Codex CLI installed and authenticated (`codex --version`, `codex login`).
@@ -89,11 +122,12 @@ that the same way.
 ## Install
 
 ```
-/plugin marketplace add /path/to/codex-workorders
-/plugin install codex-workorders
+/plugin marketplace add ab-shetty/regisseur
+/plugin install codex-workorders@codex-workorders
 ```
 
-(Once pushed to GitHub, replace the local path with `owner/codex-workorders`.)
+(Or, for local development, `/plugin marketplace add /path/to/this/checkout`
+instead of the GitHub source.)
 
 ## Usage
 
@@ -172,8 +206,10 @@ back — all without you needing to babysit it.
   with something like `bwrap: loopback: Failed RTM_NEWADDR: Operation not
   permitted` — a bubblewrap network-namespace restriction, not a bug in this
   plugin. It'll show up as a `blocked` work order with that error in the
-  summary. Workarounds: run outside the nested sandbox, or pass a less
-  restrictive `--sandbox` at `init` time if you trust the workspace.
+  summary. Workarounds: run outside the nested sandbox, pass a less
+  restrictive `--sandbox` at `init` time if you trust the workspace, or use
+  `--yolo`, which skips the bwrap sandbox helper entirely and routes around
+  the issue.
 - Session-death detection: an interactive session can end without a
   `task_complete` event — cancelled, `/quit`/Ctrl+D, or a crash all skip it.
   Without a separate check, `watch-interactive`/`live-watch` would hang

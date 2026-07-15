@@ -46,6 +46,37 @@ session ended and backs off instead of overwriting the cancellation, so it's
 safe to cancel even while a watcher is in flight. If you don't know the
 order id, run `status` first.
 
+## Approval mode: sandbox restrictions and confirmation prompts
+
+By default, orders run with codex's normal sandbox (`workspace-write`) and
+its own approval behavior — which can include prompts or an automatic
+low-risk-review step showing up in the session. If the user asks for less
+friction — "no approval prompts", "just let it run", "yolo mode", "stop
+asking me to approve things" — pass `--yolo` (or `--approval never` /
+`--approval untrusted` / `--approval on-request` for something less than
+full bypass) to whichever command starts the session:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/workorders.mjs" init ... --sandbox workspace-write --yolo
+node "${CLAUDE_PLUGIN_ROOT}/scripts/workorders.mjs" live-start ... --yolo
+```
+
+`--yolo` maps to codex's own `--dangerously-bypass-approvals-and-sandbox` —
+it removes the sandbox entirely, not just approval prompts, so only use it
+when the user has actually asked for it, not by default. It's set once per
+feature (at `init`) or per live session (at `live-start`) and applies to
+every order/turn in that thread; a resumed turn can still be switched to
+`--yolo` later (codex allows that override even on resume) but can't be
+un-yolo'd or switched to a milder policy mid-thread — the milder policies
+(`untrusted`/`on-request`/`never`, or a specific `--sandbox` mode) only take
+effect on that thread's first, fresh turn.
+
+If the user wants this as their standing default for the whole VM/session
+rather than something to type every time, tell them about
+`CODEX_WORKORDERS_YOLO=1` (or `CODEX_WORKORDERS_APPROVAL=<mode>`) as an
+environment variable — every `init`/`live-start` picks it up automatically
+without needing the flag, and an explicit flag still overrides it.
+
 ## 1. Check Codex is ready
 
 ```bash
