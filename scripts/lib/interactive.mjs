@@ -69,9 +69,43 @@ export function sendPromptToSession(sessionName, prompt) {
   if (!tmuxSessionAlive(sessionName)) {
     throw new Error(`tmux session "${sessionName}" is not running — nothing to send the prompt to.`);
   }
+  // Clear the composer first (Ctrl+U): a rejected slash command from an
+  // earlier send can be left sitting in the input line instead of being
+  // discarded, and would otherwise get concatenated with whatever's typed
+  // next.
+  spawnSync("tmux", ["send-keys", "-t", sessionName, "C-u"]);
   spawnSync("tmux", ["send-keys", "-t", sessionName, "-l", "--", prompt]);
   spawnSync("sleep", [SEND_KEYS_SUBMIT_DELAY_SECONDS]);
   spawnSync("tmux", ["send-keys", "-t", sessionName, "Enter"]);
+}
+
+function capturePane(sessionName) {
+  return spawnSync("tmux", ["capture-pane", "-t", sessionName, "-p"], { encoding: "utf8" }).stdout ?? "";
+}
+
+// Slash commands like /compact can be silently rejected by codex's TUI
+// (e.g. "'/compact' is disabled while a task is in progress") instead of
+// queuing or erroring loudly — send-keys itself can't tell the difference
+// between "accepted" and "rejected", so this checks the pane immediately
+// after sending. This is a narrow, code-level exception to "don't
+// capture-pane" — it's verifying our own command was accepted, not reading
+// Codex's actual output/summary.
+//
+// Diffs against a snapshot taken *before* sending rather than just scanning
+// the pane afterward: an earlier rejection's banner can still be visible on
+// screen (nothing since has redrawn over it), and a naive post-send scan
+// would misattribute that stale message to this attempt.
+export function sendSlashCommand(sessionName, command) {
+  const before = new Set(capturePane(sessionName).split("\n"));
+  sendPromptToSession(sessionName, command);
+  spawnSync("sleep", ["1"]);
+  const after = capturePane(sessionName).split("\n");
+
+  const newRejection = after.find((line) => !before.has(line) && /disabled while a task is in progress/i.test(line));
+  if (newRejection) {
+    return { accepted: false, reason: newRejection.trim() };
+  }
+  return { accepted: true };
 }
 
 export function tmuxSessionAlive(sessionName) {

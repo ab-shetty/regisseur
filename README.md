@@ -31,8 +31,14 @@ The tradeoff: a single thread is serial, and its own context grows with
 every turn. Work orders marked `parallel: true` always get their own fresh
 thread instead (so independent orders can run concurrently), and
 `workorders.mjs status` warns when the main thread's cumulative input
-tokens cross a configurable threshold, so Claude can `rollover` to a new
-thread before it degrades.
+tokens cross a configurable threshold. What to do about the warning depends
+on the order: for an **interactive** order, `compact` sends codex's own
+in-TUI `/compact` into that live session — it summarizes the thread's
+history in place under the same `session_id`, so continuity survives.
+`codex exec` has no TUI to send that into, so a **batch** order's only
+lever is `rollover` — abandon the thread and start a fresh one, which does
+lose everything (the next order's prompt needs to restate any carryover
+context by hand).
 
 ## Interactive mode: watch or steer Codex live
 
@@ -157,7 +163,7 @@ back — all without you needing to babysit it.
 ## How it works
 
 - `scripts/workorders.mjs` is the CLI: `init`, `dispatch`, `run-queue`,
-  `status`, `report`, `retry`, `rollover`, `cancel`, `list`,
+  `status`, `report`, `retry`, `rollover`, `compact`, `cancel`, `list`,
   `watch-interactive`, `live-start`, `live-watch`, `live-continue`.
 - State lives in `.codex-workorders/<feature-id>/queue.json` plus a
   `logs/` directory (gitignored by default — the queue.json spec is worth
@@ -204,6 +210,30 @@ back — all without you needing to babysit it.
 
 ## Notes from building this
 
+- Codex's interactive TUI has its own `/compact` slash command
+  ("summarize conversation to prevent hitting the context limit") that
+  isn't listed in `codex --help` anywhere — it's only discoverable by
+  typing `/` inside a running session. It compacts in place under the same
+  `session_id` (confirmed by checking the rollout file: a `compacted` event
+  appears with `replacement_history`, no new `session_meta`), which is why
+  `compact`/`live-continue --prompt "/compact"` are meaningfully better
+  than `rollover` for interactive orders — `rollover` abandons the thread
+  entirely, `/compact` keeps it going. There's no non-interactive
+  equivalent for `codex exec`, since exec mode has no TUI to send a slash
+  command into.
+- Codex's TUI silently rejects `/compact` while a task is running
+  ("disabled while a task is in progress") instead of queuing or erroring
+  loudly — `send-keys` can't tell accepted from rejected on its own, so
+  `compact`/`live-continue` diff the pane before and after sending and
+  report failure if a *new* rejection line shows up. Checking the pane
+  naively after sending isn't enough: an earlier rejection's banner can
+  still be sitting on screen unscrolled, and a later, actually-successful
+  attempt gets misattributed to that stale message — caught this by sending
+  `/compact` twice in a row and watching the second, genuinely-accepted
+  attempt get reported as rejected. Also: a rejected slash command isn't
+  necessarily discarded by the composer, so `sendPromptToSession` now
+  clears the input line (`C-u`) before typing anything, to avoid leftover
+  text from a previous rejected attempt concatenating with the next one.
 - `codex exec` can exit `0` even when it failed to make the requested
   change (e.g. its own sandbox rejects a write, or it hits a wall it can't
   resolve) — exit code is not a reliable success signal on its own. This

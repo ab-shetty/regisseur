@@ -198,15 +198,35 @@ actually do:
 Tell the user you've started it and you'll get back to them — then actually
 stop and wait for the notification rather than checking on it yourself.
 
-Watch the status output for the rollover warning line. If it appears, wait
-for the current main-thread order to finish, then run:
+Watch the status output for the rollover warning line. What to do about it
+depends on whether the main thread is currently occupied by an interactive
+or a batch order:
 
-```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/workorders.mjs" rollover --feature-id "<slug>" --cwd "<repo>"
-```
-
-before writing the next order's prompt — restate any carryover context that
-order still needs, since the new thread starts with no memory of the old one.
+- **If the currently-running (or about-to-run) main-thread order is
+  interactive**, prefer compacting in place instead of rolling over — it
+  preserves the thread's actual memory instead of discarding it:
+  ```bash
+  node "${CLAUDE_PLUGIN_ROOT}/scripts/workorders.mjs" compact --feature-id "<slug>" --cwd "<repo>" --order "<id>"
+  ```
+  This sends codex's own `/compact` into that order's live session — same
+  `session_id`, same continuity, just a smaller footprint. It doesn't
+  change the order's status; keep waiting on `watch-interactive` as normal
+  afterward. Codex's own turn-continuation logic (`base_instructions`)
+  already expects this — it treats a compaction as transparent and
+  continues rather than restarting. Codex rejects `/compact` outright while
+  a task is still actively running (exits non-zero, tells you so) — if that
+  happens, just wait for the order to go idle (or for `watch-interactive` to
+  notify you) and try again; don't retry immediately in a loop.
+- **If the main thread is currently on a batch (`codex exec`) order**,
+  there's no TUI to send `/compact` into, so `rollover` is still the only
+  lever:
+  ```bash
+  node "${CLAUDE_PLUGIN_ROOT}/scripts/workorders.mjs" rollover --feature-id "<slug>" --cwd "<repo>"
+  ```
+  Wait for the current order to finish first, then roll over before writing
+  the next order's prompt — restate any carryover context that order still
+  needs, since (unlike `/compact`) the new thread starts with no memory of
+  the old one at all.
 
 ## 3b. Interactive work orders
 
@@ -296,6 +316,14 @@ pattern) to get notified when this next turn finishes. Do not use
 `tmux send-keys` yourself for this — `live-continue` already handles the
 timing quirk where a bare Enter right after typed text can get absorbed by
 the TUI's paste handling instead of submitting.
+
+If a long live session's context is growing (or the user asks to free some
+up), the same mechanism works for compaction — it's not a special command,
+just a normal follow-up prompt:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/workorders.mjs" live-continue --session-name "<session-name>" --cwd "<repo>" --prompt "/compact"
+```
 
 To cancel a standalone live session, there's no queue entry to update, so
 just kill the tmux session directly: `tmux kill-session -t "<session-name>"`.

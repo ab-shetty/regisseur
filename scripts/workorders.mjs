@@ -31,6 +31,7 @@ import {
   attachCommand,
   killTmuxSession,
   sendPromptToSession,
+  sendSlashCommand,
   startInteractiveSession,
   tmuxSessionAlive,
   tmuxSessionName,
@@ -608,7 +609,17 @@ async function cmdLiveContinue(flags) {
   const launchedAtMs = Date.now();
 
   if (tmuxSessionAlive(sessionName)) {
-    sendPromptToSession(sessionName, prompt);
+    if (prompt.startsWith("/")) {
+      // Slash commands like /compact can be silently rejected mid-turn
+      // ("disabled while a task is in progress") instead of queuing —
+      // verify it was actually accepted before reporting success.
+      const result = sendSlashCommand(sessionName, prompt);
+      if (!result.accepted) {
+        fail(`Codex rejected "${prompt}": ${result.reason} Wait until it's idle and try again.`);
+      }
+    } else {
+      sendPromptToSession(sessionName, prompt);
+    }
   } else if (state.sessionId) {
     await startInteractiveSession({
       sessionName,
@@ -712,6 +723,40 @@ function cmdCancel(flags) {
   process.stdout.write(`Cancelled "${orderId}".\n`);
 }
 
+// Sends codex's own in-TUI "/compact" command into a still-running
+// interactive order's session. Unlike `rollover` (which abandons the
+// thread entirely and needs a hand-written handoff note for the next
+// order), this compacts the existing thread's history in place — same
+// session id, same continuity, just a smaller footprint. Only meaningful
+// for interactive orders: `codex exec` has no TUI to send a slash command
+// into, so batch/exec threads still only have `rollover` as a lever.
+function cmdCompact(flags) {
+  const cwd = resolveCwd(flags);
+  const featureId = requireFlag(flags, "feature-id");
+  const orderId = requireFlag(flags, "order");
+
+  const queue = readQueue(cwd, featureId);
+  const order = findOrder(queue, orderId);
+  if (!order.interactive) {
+    fail(`Work order "${orderId}" is not interactive — there's no session to send /compact into. Use rollover instead.`);
+  }
+  if (order.status !== "running" || !order.tmuxSession) {
+    fail(`Work order "${orderId}" has no active session to compact.`);
+  }
+
+  const result = sendSlashCommand(order.tmuxSession, "/compact");
+  if (!result.accepted) {
+    fail(
+      `Codex rejected /compact for "${orderId}": ${result.reason} ` +
+        "It's mid-turn right now — wait until it's idle (e.g. after a watch-interactive notification) and try again."
+    );
+  }
+  process.stdout.write(
+    `Sent /compact to "${orderId}"'s session (${order.tmuxSession}). ` +
+      "The order is still running — wait for watch-interactive as usual; this doesn't change its status.\n"
+  );
+}
+
 function cmdList(flags) {
   const cwd = resolveCwd(flags);
   const features = listFeatures(cwd);
@@ -746,7 +791,8 @@ const commands = {
   "watch-interactive": cmdWatchInteractive,
   "live-start": cmdLiveStart,
   "live-watch": cmdLiveWatch,
-  "live-continue": cmdLiveContinue
+  "live-continue": cmdLiveContinue,
+  compact: cmdCompact
 };
 
 const handler = commands[command];
