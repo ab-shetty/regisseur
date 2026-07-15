@@ -378,6 +378,32 @@ async function dispatchInteractiveOne(queue, cwd, order) {
   const threadId = !order.freshThread && queue.threadId ? queue.threadId : null;
   const launchedAtMs = Date.now();
 
+  // Continue in the SAME tmux session when a previous main-thread
+  // interactive order's window is still alive: the prompt is typed into
+  // the existing Codex TUI (which already holds this thread), so the user
+  // keeps watching one window per feature instead of chasing a new
+  // session name for every order.
+  if (threadId) {
+    const prev = queue.orders
+      .filter((o) => o.id !== order.id && o.interactive && o.threadId === threadId && o.tmuxSession)
+      .pop();
+    if (prev && tmuxSessionAlive(prev.tmuxSession)) {
+      sendPromptToSession(prev.tmuxSession, order.prompt);
+      order.status = "running";
+      order.attempts += 1;
+      order.tmuxSession = prev.tmuxSession;
+      order.launchedAtMs = launchedAtMs;
+      order.startedAt = new Date(launchedAtMs).toISOString();
+      order.pid = null;
+      order.threadId = threadId;
+      return (
+        `Interactive order "${order.id}" continues in the existing session: ${attachCommand(prev.tmuxSession)}\n` +
+        `  To be notified the instant it goes idle, run in the background:\n` +
+        `  node "${new URL("workorders.mjs", import.meta.url).pathname}" watch-interactive --feature-id "${queue.featureId}" --order "${order.id}" --cwd "${cwd}"`
+      );
+    }
+  }
+
   await startInteractiveSession({
     sessionName,
     cwd,
@@ -740,8 +766,10 @@ function cmdCompact(flags) {
   if (!order.interactive) {
     fail(`Work order "${orderId}" is not interactive — there's no session to send /compact into. Use rollover instead.`);
   }
-  if (order.status !== "running" || !order.tmuxSession) {
-    fail(`Work order "${orderId}" has no active session to compact.`);
+  // A completed order whose session is still alive is exactly when you'd
+  // compact — between orders, before the next one resumes the thread.
+  if (!order.tmuxSession || !tmuxSessionAlive(order.tmuxSession)) {
+    fail(`Work order "${orderId}" has no live session to compact.`);
   }
 
   const result = sendSlashCommand(order.tmuxSession, "/compact");
@@ -753,7 +781,7 @@ function cmdCompact(flags) {
   }
   process.stdout.write(
     `Sent /compact to "${orderId}"'s session (${order.tmuxSession}). ` +
-      "The order is still running — wait for watch-interactive as usual; this doesn't change its status.\n"
+      "This doesn't change the order's status — if it's running, wait for watch-interactive as usual.\n"
   );
 }
 

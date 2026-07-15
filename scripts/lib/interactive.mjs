@@ -69,6 +69,11 @@ export function sendPromptToSession(sessionName, prompt) {
   if (!tmuxSessionAlive(sessionName)) {
     throw new Error(`tmux session "${sessionName}" is not running — nothing to send the prompt to.`);
   }
+  // If an attached human is scrolled back, the pane is in copy-mode and
+  // literal keys get swallowed by the mode instead of reaching the
+  // composer. -X cancel exits copy-mode; it fails harmlessly ("not in a
+  // mode") when the pane is already normal.
+  spawnSync("tmux", ["send-keys", "-t", sessionName, "-X", "cancel"]);
   // Clear the composer first (Ctrl+U): a rejected slash command from an
   // earlier send can be left sitting in the input line instead of being
   // discarded, and would otherwise get concatenated with whatever's typed
