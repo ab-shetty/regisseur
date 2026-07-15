@@ -1,9 +1,5 @@
 # codex-workorders
 
-_Repo: [ab-shetty/regisseur](https://github.com/ab-shetty/regisseur) — the
-plugin itself is named `codex-workorders` (that's the `/codex-workorders:*`
-command prefix); the repo just has a different name._
-
 A Claude Code plugin that turns Codex CLI into a background worker for
 feature implementation. Claude decomposes a feature into a queue of
 self-contained **work orders**, dispatches them to Codex one at a time
