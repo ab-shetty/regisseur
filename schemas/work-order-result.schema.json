@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["completed", "blocked"],
+      "description": "completed: the work order is fully done. blocked: could not finish (sandbox/permission error, missing prerequisite, ambiguous requirement, failing verification you couldn't resolve) — explain why in summary."
+    },
+    "summary": {
+      "type": "string",
+      "description": "A few sentences: what you changed (or why you're blocked), which files, and any follow-up the requester should know about."
+    }
+  },
+  "required": ["status", "summary"],
+  "additionalProperties": false
+}

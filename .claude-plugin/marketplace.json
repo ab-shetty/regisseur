@@ -1,0 +1,21 @@
+{
+  "name": "codex-workorders",
+  "owner": {
+    "name": "ashetty21"
+  },
+  "metadata": {
+    "description": "Claude Code plugin that delegates feature work to Codex as a continuing-thread worker via structured work orders.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "codex-workorders",
+      "description": "Decompose a feature into work orders and run them through a continuing Codex CLI thread.",
+      "version": "0.1.0",
+      "author": {
+        "name": "ashetty21"
+      },
+      "source": "./"
+    }
+  ]
+}

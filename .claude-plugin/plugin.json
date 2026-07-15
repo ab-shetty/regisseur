@@ -1,0 +1,8 @@
+{
+  "name": "codex-workorders",
+  "version": "0.1.0",
+  "description": "Decompose a feature into work orders and run them through a continuing Codex CLI thread, keeping only terse completion summaries in Claude's context.",
+  "author": {
+    "name": "ashetty21"
+  }
+}
