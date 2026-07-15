@@ -80,8 +80,22 @@ export function sendPromptToSession(sessionName, prompt) {
   // next.
   spawnSync("tmux", ["send-keys", "-t", sessionName, "C-u"]);
   spawnSync("tmux", ["send-keys", "-t", sessionName, "-l", "--", prompt]);
-  spawnSync("sleep", [SEND_KEYS_SUBMIT_DELAY_SECONDS]);
+  // The paste-processing time grows with prompt size — a fixed delay drops
+  // the Enter on long prompts, leaving the text sitting in the composer.
+  const delaySeconds = Math.min(8, Number(SEND_KEYS_SUBMIT_DELAY_SECONDS) + Math.ceil(prompt.length / 1024));
+  spawnSync("sleep", [String(delaySeconds)]);
   spawnSync("tmux", ["send-keys", "-t", sessionName, "Enter"]);
+  // Verify the submit registered: a running turn shows codex's busy
+  // indicator. If it hasn't appeared, the Enter was absorbed into the
+  // paste — press it again (harmless no-op on an empty composer, since a
+  // fast turn may already have finished).
+  for (let attempt = 0; attempt < 3; attempt++) {
+    spawnSync("sleep", ["2"]);
+    if (/esc to interrupt/.test(capturePane(sessionName))) {
+      return;
+    }
+    spawnSync("tmux", ["send-keys", "-t", sessionName, "Enter"]);
+  }
 }
 
 function capturePane(sessionName) {
